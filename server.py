@@ -37,6 +37,8 @@ ALLOWED = [name.strip() for name in CONFIG.get("allowed_recipients", []) if name
 
 
 TAILNET_RANGES = [ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48")]
+# Your home Wi-Fi: devices here can send texts too. For one device only, use e.g. "192.168.1.50/32".
+HOME_NETWORK = ipaddress.ip_network("192.168.1.0/24")
 
 app = Flask(__name__)
 
@@ -148,7 +150,7 @@ def tailnet_only():
     if request.headers.get("Tailscale-Funnel-Request"):
         abort(403)
     addr = ipaddress.ip_address(request.remote_addr)
-    if not (addr.is_loopback or any(addr in net for net in TAILNET_RANGES)):
+    if not (addr.is_loopback or addr in HOME_NETWORK or any(addr in net for net in TAILNET_RANGES)):
         abort(403)
 
 
