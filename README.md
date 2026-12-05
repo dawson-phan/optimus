@@ -1,5 +1,12 @@
 # optimus
 send imessage texts and receive iphone notifications, all from your browser.
+![sending a text from the laptop](docs/messages-demo.gif)
+
+![notifications arriving live](docs/notifications-demo.gif)
+
+| notifications | inbox | conversation |
+|---|---|---|
+| ![](docs/notifications-light.png) | ![](docs/inbox-light.png) | ![](docs/conversation-light.png) |
 
 ## what you need
 - a raspberry pi or other always-on home server, running python 3 and flask
