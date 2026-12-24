@@ -23,6 +23,8 @@ import threading
 import time
 import urllib.request
 
+from habits import habits_bp
+
 PORT = 5000
 RETENTION_HOURS = 8        # notifications and sent messages both stay this long
 EXPIRY_SECONDS = 120       # phone must pick a message up within this, or it's dropped
@@ -314,6 +316,10 @@ def mark_failed(msg_id):
         item.update(status="failed", reason=reason, updated_at=time.time())
     print(f"[moptimus] {msg_id} failed: {reason}")
     return jsonify({"status": "failed"})
+
+
+habits_bp.before_request(tailnet_only)   # same access rule as messages
+app.register_blueprint(habits_bp)
 
 
 if __name__ == "__main__":
