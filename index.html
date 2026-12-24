@@ -161,6 +161,31 @@
   #sendError { color: var(--warn); margin: 0.25rem 0 0; font-size: 0.9rem; }
   #sendError:empty { display: none; }
 
+  /* habits */
+  .habit-head { display: flex; justify-content: space-between; align-items: baseline; }
+  .habit-head span { color: var(--ink-soft); font-size: 0.85rem; }
+  .habit { display: flex; align-items: center; gap: 0.75rem; }
+  .habit .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .check {
+    width: 1.9rem; height: 1.9rem; padding: 0; flex-shrink: 0; line-height: 1;
+    background: transparent; border-color: var(--ink-soft); color: var(--paper);
+  }
+  .check:hover { border-color: var(--live); }
+  .check[aria-pressed="true"] { background: var(--live); border-color: var(--live); }
+  .plain { background: none; border-color: transparent; color: var(--ink-soft); font-weight: 400; padding: 0.45rem 0.4rem; }
+  .plain:hover { color: var(--ink); }
+  .plain.danger { color: var(--warn); font-weight: 700; }
+  .habit form, #habitForm { display: flex; flex-wrap: wrap; gap: 0.5rem; flex: 1; }
+  #habitForm { margin-top: 1.5rem; }
+  .habit input, #habitForm input, #habitForm select {
+    font: inherit; font-size: 0.95rem; color: var(--ink); background: var(--field);
+    border: 2px solid var(--rule); border-radius: 6px; padding: 0.4rem 0.6rem;
+  }
+  .habit input, #habitForm input { flex: 1 1 10rem; min-width: 0; }
+  .habit input:focus, #habitForm input:focus, #habitForm select:focus { border-color: var(--ink); outline: none; }
+  #habitError { color: var(--warn); margin: 0.5rem 0 0; font-size: 0.9rem; }
+  #habitError:empty { display: none; }
+
   footer { margin-top: 2rem; color: var(--ink-soft); font-size: 0.85rem; }
 
   @media (prefers-reduced-motion: reduce) { #latest.fresh { animation: none; } }
@@ -178,6 +203,7 @@
   <nav role="tablist">
     <button class="tab" role="tab" id="tab-notifs" aria-controls="notifsPanel" aria-selected="true" type="button">notifications</button>
     <button class="tab" role="tab" id="tab-messages" aria-controls="messagesPanel" aria-selected="false" type="button">messages</button>
+    <button class="tab" role="tab" id="tab-habits" aria-controls="habitsPanel" aria-selected="false" type="button">habits</button>
   </nav>
 
   <!-- Noptimus -->
@@ -209,6 +235,19 @@
     </div>
   </section>
 
+  <!-- Habits -->
+  <section id="habitsPanel" role="tabpanel" aria-labelledby="tab-habits" hidden>
+    <form id="habitForm" autocomplete="off">
+      <input id="habitName" placeholder="new habit" aria-label="New habit" maxlength="80" required>
+      <select id="habitFrequency" aria-label="How often">
+        <option>daily</option><option>weekly</option><option>monthly</option><option>yearly</option>
+      </select>
+      <button type="submit">add</button>
+    </form>
+    <p id="habitError" role="alert"></p>
+    <div id="habitGroups"></div>
+  </section>
+
   <footer>notifications and messages show up to 8 hours</footer>
 </main>
 
@@ -225,14 +264,15 @@
   /* ---------------------------------------------------------------- tabs */
 
   function showTab(name) {
-    const messages = name === "messages";
-    $("tab-notifs").setAttribute("aria-selected", String(!messages));
-    $("tab-messages").setAttribute("aria-selected", String(messages));
-    $("notifsPanel").hidden = messages;
-    $("messagesPanel").hidden = !messages;
+    for (const tab of ["notifs", "messages", "habits"]) {
+      $(`tab-${tab}`).setAttribute("aria-selected", String(tab === name));
+      $(`${tab}Panel`).hidden = tab !== name;
+    }
+    if (name === "habits") loadHabits();
   }
   $("tab-notifs").addEventListener("click", () => showTab("notifs"));
   $("tab-messages").addEventListener("click", () => showTab("messages"));
+  $("tab-habits").addEventListener("click", () => showTab("habits"));
 
   /* ---------------------------------------------------------------- Noptimus */
 
@@ -565,6 +605,117 @@
       event.preventDefault();
       $("composer").requestSubmit();
     }
+  });
+
+  /* ---------------------------------------------------------------- habits */
+
+  const HABIT_GROUPS = { daily: "today", weekly: "this week", monthly: "this month", yearly: "this year" };
+  let habits = [];
+  let editingHabit = null;   // id of the habit being edited, or null
+
+  // Every habit request goes through here, so errors always show up on the page
+  async function habitRequest(method, path, body) {
+    $("habitError").textContent = "";
+    try {
+      const options = { method };
+      if (body) {
+        options.headers = { "Content-Type": "application/json" };
+        options.body = JSON.stringify(body);
+      }
+      const res = await fetch(path, options);
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) return data;
+      $("habitError").textContent = data.error || `that didn't save (error ${res.status})`;
+    } catch (e) {
+      $("habitError").textContent = "couldn't reach the pi. is tailscale connected?";
+    }
+    return null;
+  }
+
+  async function loadHabits() {
+    const list = await habitRequest("GET", "/habits");
+    if (list) { habits = list; renderHabits(); }
+  }
+
+  // Make a change, then reload the list from the Pi so the page always matches it
+  async function changeHabit(method, path, body) {
+    const result = await habitRequest(method, path, body);
+    if (!result) return false;
+    editingHabit = null;
+    await loadHabits();
+    return true;
+  }
+
+  function smallButton(cls, text, onClick) {
+    const b = el("button", cls, text);
+    b.type = "button";
+    b.addEventListener("click", onClick);
+    return b;
+  }
+
+  function habitRow(h) {
+    const li = el("li", "habit");
+    if (editingHabit === h.id) {
+      const form = el("form");
+      const input = el("input");
+      input.value = h.name;
+      input.maxLength = 80;
+      input.required = true;
+      input.setAttribute("aria-label", "Habit name");
+      const save = el("button", "", "save");
+      const remove = smallButton("plain", "delete", () => {
+        if (remove.classList.contains("danger")) { changeHabit("DELETE", `/habits/${h.id}`); return; }
+        remove.classList.add("danger");
+        remove.textContent = "delete with all its history?";
+      });
+      form.append(input, save, smallButton("plain", "cancel", () => { editingHabit = null; renderHabits(); }), remove);
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        changeHabit("PATCH", `/habits/${h.id}`, { name: input.value });
+      });
+      li.append(form);
+      return li;
+    }
+    const check = smallButton("check", h.done ? "✓" : "", () => {
+      check.disabled = true;
+      changeHabit(h.done ? "DELETE" : "POST", `/habits/${h.id}/check`).then((ok) => { if (!ok) check.disabled = false; });
+    });
+    check.setAttribute("aria-pressed", String(h.done));
+    check.setAttribute("aria-label", h.name);
+    const edit = smallButton("plain", "edit", () => {
+      editingHabit = h.id;
+      renderHabits();
+      document.querySelector(".habit input").focus();
+    });
+    edit.setAttribute("aria-label", `Edit ${h.name}`);
+    li.append(check, el("span", "name", h.name), edit);
+    return li;
+  }
+
+  function renderHabits() {
+    const box = $("habitGroups");
+    box.replaceChildren();
+    if (!habits.length) box.append(el("p", "empty", "add your first habit above"));
+    for (const [frequency, label] of Object.entries(HABIT_GROUPS)) {
+      const group = habits.filter((h) => h.frequency === frequency);
+      if (!group.length) continue;
+      const head = el("div", "habit-head");
+      head.append(el("h2", "", label), el("span", "", `${group.filter((h) => h.done).length} of ${group.length} done`));
+      const list = el("ol");
+      list.append(...group.map(habitRow));
+      box.append(head, list);
+    }
+  }
+
+  $("habitForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const ok = await changeHabit("POST", "/habits", { name: $("habitName").value, frequency: $("habitFrequency").value });
+    if (ok) { $("habitName").value = ""; $("habitName").focus(); }
+  });
+
+  // Coming back to the tab after midnight should show a fresh day
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && !$("habitsPanel").hidden && editingHabit === null) loadHabits();
   });
 
   /* ---------------------------------------------------------------- start */
