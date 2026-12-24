@@ -64,5 +64,13 @@ def list_habits():
     db.close()
     return jsonify(habits)
 
+@habits_bp.route("/habits/<int:habit_id>/check", methods=["POST"])
+def check_habit(habit_id):
+    db = connect()
+    habit = db.execute("SELECT * FROM habits WHERE id = ?", (habit_id,)).fetchone()
+    # 1. if habit is None: close db and return a 404
+    # 2. work out the period (habit["frequency"] gives you the frequency)
+    # 3. INSERT OR IGNORE a row into checkins, then commit and close
+    # 4. return the habit_id and period as JSON
 
 setup()
