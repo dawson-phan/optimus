@@ -1,3 +1,4 @@
 .venv/
 moptimus_config.json
 __pycache__/
+habits.db
