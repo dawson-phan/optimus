@@ -1,2 +1,3 @@
 .venv/
 moptimus_config.json
+__pycache__/

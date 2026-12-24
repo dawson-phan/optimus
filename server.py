@@ -26,6 +26,7 @@ import urllib.request
 PORT = 5000
 RETENTION_HOURS = 8        # notifications and sent messages both stay this long
 EXPIRY_SECONDS = 120       # phone must pick a message up within this, or it's dropped
+REPUSH_SECONDS = 25        # if phone doesnt pick up message for this long, push again
 MAX_MESSAGE_LENGTH = 2000
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -217,20 +218,17 @@ def send():
     name = allowed_name(to)
     if name is None:
         return jsonify({"error": f"{to} isn't on your allowed list"}), 400
-
     now = time.time()
     msg_id = secrets.token_urlsafe(6)
     item = {"id": msg_id, "to": name, "text": text, "status": "waiting",
-            "reason": None, "created_at": now, "updated_at": now}
+            "reason": None, "created_at": now, "updated_at": now,
+            "pushes": 1, "last_push": now}
     with outbox_lock:
         tidy()
         outbox[msg_id] = item
 
-    # The push carries only the ID. Knowing the topic can't make your phone text anyone.
     try:
-        req = urllib.request.Request(NTFY_URL, data=msg_id.encode(), method="POST",
-                                     headers={"Title": "Moptimus"})
-        urllib.request.urlopen(req, timeout=10).read()
+        push(msg_id)
     except Exception as e:
         with outbox_lock:
             item.update(status="failed", reason="couldn't reach ntfy", updated_at=time.time())
@@ -240,6 +238,35 @@ def send():
     print(f"[moptimus] {msg_id} queued for {name}")
     return jsonify(view(item)), 200
 
+def push(msg_id):
+    """Tell the phone a message is waiting. The push carries only the ID, so knowing the
+    topic can't make your phone text anyone. Safe to repeat: a message can only be claimed once."""
+    req = urllib.request.Request(NTFY_URL, data=msg_id.encode(), method="POST",
+                                 headers={"Title": "Moptimus"})
+    urllib.request.urlopen(req, timeout=10).read()
+
+
+def repush_loop():
+    """Pushes again for any message the phone hasn't picked up yet, until it expires."""
+    while True:
+        time.sleep(5)
+        now = time.time()
+        with outbox_lock:
+            tidy()
+            due = [m for m in outbox.values()
+                   if m["status"] == "waiting" and now - m["last_push"] >= REPUSH_SECONDS]
+            for m in due:
+                m["last_push"] = now
+                m["pushes"] += 1
+        for m in due:
+            try:
+                push(m["id"])
+                print(f"[moptimus] {m['id']} not picked up yet, pushed again (try {m['pushes']})")
+            except Exception as e:
+                print(f"[moptimus] re-push failed for {m['id']}: {e}")
+
+
+threading.Thread(target=repush_loop, daemon=True).start()
 
 @app.route("/outbox")
 def list_outbox():

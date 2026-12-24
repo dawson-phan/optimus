@@ -245,6 +245,7 @@
     "Gmail": "/static/icons/gmail.png",
     "Canvas": "/static/icons/canvas.png",
     "Phone": "/static/icons/phone.png",
+    "Discord": "/static/icons/discord.png"
   };
   const items = new Map();   // id -> notification
   let lastId = 0;
@@ -430,7 +431,7 @@
     const sent = outbox.filter((m) => m.to === name)
       .map((m) => ({ dir: "out", text: m.text, time: m.created_at, status: m.status, reason: m.reason }));
     const received = [...items.values()]
-      .filter((n) => n.app === "Messages" && n.title === name && n.body)
+      .filter((n) => n.app === "Messages" && n.title === name && n.body && !(n.subtitle || "").trim())
       .map((n) => ({ dir: "in", text: n.body, time: n.received_at }));
     return [...sent, ...received].sort((a, b) => a.time - b.time);
   }
