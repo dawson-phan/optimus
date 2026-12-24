@@ -43,6 +43,46 @@ def period_start(frequency, day):
     return day.isoformat()
 
 
+@habits_bp.route("/habits/<int:habit_id>", methods=["PATCH"])
+def rename_habit(habit_id):
+    name = ((request.get_json(silent=True) or {}).get("name") or "").strip()
+    if not name:
+        return jsonify({"error": "a habit needs a name"}), 400
+    db = connect()
+    cur = db.execute("UPDATE habits SET name = ? WHERE id = ?", (name, habit_id))
+    db.commit()
+    db.close()
+    if cur.rowcount == 0:
+        return jsonify({"error": "that habit doesn't exist"}), 404
+    return jsonify({"id": habit_id, "name": name})
+
+
+@habits_bp.route("/habits/<int:habit_id>", methods=["DELETE"])
+def delete_habit(habit_id):
+    """Deletes the habit and its whole history."""
+    db = connect()
+    db.execute("DELETE FROM checkins WHERE habit_id = ?", (habit_id,))
+    db.execute("DELETE FROM habits WHERE id = ?", (habit_id,))
+    db.commit()
+    db.close()
+    return jsonify({"status": "deleted"})
+
+
+@habits_bp.route("/habits/<int:habit_id>/check", methods=["DELETE"])
+def uncheck_habit(habit_id):
+    """Undo a check-off for the current day/week/month/year."""
+    db = connect()
+    habit = db.execute("SELECT frequency FROM habits WHERE id = ?", (habit_id,)).fetchone()
+    if habit is None:
+        db.close()
+        return jsonify({"error": "that habit doesn't exist"}), 404
+    period = period_start(habit["frequency"], date.today())
+    db.execute("DELETE FROM checkins WHERE habit_id = ? AND period = ?", (habit_id, period))
+    db.commit()
+    db.close()
+    return jsonify({"habit_id": habit_id, "period": period})
+
+
 @habits_bp.route("/habits", methods=["POST"])
 def add_habit():
     data = request.get_json(silent=True) or {}
@@ -61,6 +101,10 @@ def add_habit():
 def list_habits():
     db = connect()
     habits = [dict(row) for row in db.execute("SELECT * FROM habits ORDER BY id")]
+    for h in habits:
+        rows = db.execute("SELECT period FROM checkins WHERE habit_id = ? ORDER BY period", (h["id"],))
+        h["checkins"] = [row["period"] for row in rows]
+        h["done"] = period_start(h["frequency"], date.today()) in h["checkins"]
     db.close()
     return jsonify(habits)
 
